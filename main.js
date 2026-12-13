@@ -49,13 +49,21 @@ document.addEventListener('DOMContentLoaded', () => {
     function saveMeta() {
         try { localStorage.setItem('fruitsFarmMetaV1', JSON.stringify({ gold, unlocked: unlockedFruits })); } catch (e) {}
     }
-    // 盤面の構成比：果物合計 50%→90%（解禁ごとに+10%）、残りを葉っぱと枝で半分ずつ
+    // 盤面の構成比：果物合計 50%→60%→70%→85%→100%
+    // 4種類目で葉っぱと置き換わり、5種類目で枝とも置き換わって果物のみになる
     function tileWeights() {
-        const fruitShare = 50 + (unlockedFruits - 1) * 10;
-        const rest = (100 - fruitShare) / 2;
+        const table = [
+            { fruit: 50, leaf: 25, branch: 25 },
+            { fruit: 60, leaf: 20, branch: 20 },
+            { fruit: 70, leaf: 15, branch: 15 },
+            { fruit: 85, leaf: 0, branch: 15 },
+            { fruit: 100, leaf: 0, branch: 0 }
+        ];
+        const t = table[unlockedFruits - 1];
         const weights = [];
-        for (let i = 0; i < unlockedFruits; i++) weights.push({ icon: FRUITS[i].icon, w: fruitShare / unlockedFruits });
-        weights.push({ icon: '🌿', w: rest }, { icon: '🪵', w: rest });
+        for (let i = 0; i < unlockedFruits; i++) weights.push({ icon: FRUITS[i].icon, w: t.fruit / unlockedFruits });
+        if (t.leaf > 0) weights.push({ icon: '🌿', w: t.leaf });
+        if (t.branch > 0) weights.push({ icon: '🪵', w: t.branch });
         return weights;
     }
     const tileGenerator = () => {
