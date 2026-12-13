@@ -32,9 +32,37 @@ document.addEventListener('DOMContentLoaded', () => {
     let shufflePoints = 0;
     let tilesToNextShuffle = 0; // 次のシャッフルポイント獲得までのカウント（累計）
 
-    const tileTypes = ['🍎', '🍇', '🍊', '🍓', '🍑'];
+    // メタ進行：資金と果物の解禁（ゲームオーバーでも残る）
+    const FRUITS = [
+        { icon: '🍎', name: 'りんご', cost: 0 },
+        { icon: '🍇', name: 'ぶどう', cost: 100 },
+        { icon: '🍊', name: 'みかん', cost: 300 },
+        { icon: '🍓', name: 'いちご', cost: 700 },
+        { icon: '🍑', name: 'もも', cost: 1500 }
+    ];
+    let gold = 0;
+    let unlockedFruits = 1; // 解禁済みの果物の種類数
+    try {
+        const meta = JSON.parse(localStorage.getItem('fruitsFarmMetaV1') || 'null');
+        if (meta) { gold = meta.gold || 0; unlockedFruits = meta.unlocked || 1; }
+    } catch (e) { /* 無視 */ }
+    function saveMeta() {
+        try { localStorage.setItem('fruitsFarmMetaV1', JSON.stringify({ gold, unlocked: unlockedFruits })); } catch (e) {}
+    }
+    // 盤面の構成比：果物合計 50%→90%（解禁ごとに+10%）、残りを葉っぱと枝で半分ずつ
+    function tileWeights() {
+        const fruitShare = 50 + (unlockedFruits - 1) * 10;
+        const rest = (100 - fruitShare) / 2;
+        const weights = [];
+        for (let i = 0; i < unlockedFruits; i++) weights.push({ icon: FRUITS[i].icon, w: fruitShare / unlockedFruits });
+        weights.push({ icon: '🌿', w: rest }, { icon: '🪵', w: rest });
+        return weights;
+    }
     const tileGenerator = () => {
-        return tileTypes[Math.floor(Math.random() * tileTypes.length)];
+        const weights = tileWeights();
+        let r = Math.random() * 100;
+        for (const { icon, w } of weights) { r -= w; if (r < 0) return icon; }
+        return weights[0].icon;
     };
 
     const fruitColors = {
@@ -42,7 +70,9 @@ document.addEventListener('DOMContentLoaded', () => {
         '🍇': '#e1bee7',
         '🍊': '#ffe0b2',
         '🍓': '#ff8a80',
-        '🍑': '#f8bbd0'
+        '🍑': '#f8bbd0',
+        '🌿': '#c8e6c9',
+        '🪵': '#d7ccc8'
     };
 
     function applyTileColors() {
@@ -56,30 +86,25 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function generateRandomOrders(stage) {
-        const orderKindsCount = 3;
-        const shuffledTypes = [...tileTypes].sort(() => 0.5 - Math.random());
+        const orderKindsCount = Math.min(3, unlockedFruits);
+        const available = FRUITS.slice(0, unlockedFruits).map(f => f.icon);
+        const shuffledTypes = [...available].sort(() => 0.5 - Math.random());
         const selectedTypes = shuffledTypes.slice(0, orderKindsCount);
 
         const total = 45 + (stage - 1) * 3;
-        const R = total - 30;
-
-        let p1 = Math.floor(Math.random() * (R + 1));
-        let p2 = Math.floor(Math.random() * (R + 1));
-        if (p1 > p2) {
-            const temp = p1; p1 = p2; p2 = temp;
+        const base = 10;
+        let rest = total - base * orderKindsCount;
+        const amounts = selectedTypes.map(() => base);
+        while (rest > 0) {
+            const add = Math.min(rest, 1 + Math.floor(Math.random() * 5));
+            amounts[Math.floor(Math.random() * orderKindsCount)] += add;
+            rest -= add;
         }
 
-        const amount1 = 10 + p1;
-        const amount2 = 10 + (p2 - p1);
-        const amount3 = 10 + (R - p2);
-
-        const amounts = [amount1, amount2, amount3];
         const newOrders = {};
-        
         selectedTypes.forEach((fruit, index) => {
             newOrders[fruit] = amounts[index];
         });
-
         return newOrders;
     }
 
@@ -106,6 +131,7 @@ document.addEventListener('DOMContentLoaded', () => {
         movesEl.textContent = remainingMoves;
         scoreEl.textContent = currentScore;
         highScoreEl.textContent = highScore;
+        document.getElementById('gold').textContent = gold;
         
         // ★ シャッフルポイントとボタンの活性/非活性を更新
         shufflePointsEl.textContent = shufflePoints;
@@ -151,6 +177,9 @@ document.addEventListener('DOMContentLoaded', () => {
         if (allCompleted) {
             const clearBonus = Math.floor((stageClearedTiles * 10) * (1 + remainingMoves / 10));
             currentScore += clearBonus;
+            const bonusGold = 30 + remainingMoves * 2;
+            gold += bonusGold;
+            saveMeta();
             
             updateHighScore();
             updateUI();
@@ -158,7 +187,7 @@ document.addEventListener('DOMContentLoaded', () => {
             
             showDialog(
                 `ステージ${currentStage} クリア！`,
-                `クリアボーナス +${clearBonus}pt`,
+                `クリアボーナス +${clearBonus}pt / +${bonusGold}G`,
                 '#2e7d32',
                 [
                     {
@@ -217,6 +246,10 @@ document.addEventListener('DOMContentLoaded', () => {
         if (targetOrders[type] !== undefined) {
             harvested[type] = (harvested[type] || 0) + count;
         }
+        if (FRUITS.some(f => f.icon === type)) {
+            gold += count; // 果物1個 = 1G
+            saveMeta();
+        }
         
         stageClearedTiles += count;
 
@@ -262,6 +295,55 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     observer.observe(container, { childList: true, subtree: true });
 
+    // 果樹園画面
+    const orchardOverlay = document.getElementById('orchard-overlay');
+    function renderOrchard() {
+        document.getElementById('orchard-gold').textContent = gold;
+        const list = document.getElementById('orchard-list');
+        list.innerHTML = '';
+        FRUITS.forEach((fruit, i) => {
+            const row = document.createElement('div');
+            row.className = 'orchard-row';
+            const label = document.createElement('span');
+            label.textContent = `${fruit.icon} ${fruit.name}`;
+            row.appendChild(label);
+            if (i < unlockedFruits) {
+                const span = document.createElement('span');
+                span.textContent = '栽培中 ✔️';
+                span.style.color = 'green';
+                row.appendChild(span);
+            } else if (i === unlockedFruits) {
+                const btn = document.createElement('button');
+                btn.className = 'buy-btn';
+                btn.textContent = `${fruit.cost}Gで植える`;
+                btn.disabled = gold < fruit.cost;
+                btn.addEventListener('click', () => {
+                    if (gold < fruit.cost) return;
+                    gold -= fruit.cost;
+                    unlockedFruits++;
+                    saveMeta();
+                    renderOrchard();
+                    updateUI();
+                });
+                row.appendChild(btn);
+            } else {
+                const span = document.createElement('span');
+                span.textContent = '🔒';
+                row.appendChild(span);
+            }
+            list.appendChild(row);
+        });
+        const comp = tileWeights().map(({ icon, w }) => `${icon}${Math.round(w)}%`).join(' ');
+        document.getElementById('orchard-comp').textContent = `盤面の構成：${comp}（新しいタイルから反映）`;
+    }
+    document.getElementById('orchard-btn').addEventListener('click', () => {
+        renderOrchard();
+        orchardOverlay.classList.add('active');
+    });
+    document.getElementById('orchard-close').addEventListener('click', () => {
+        orchardOverlay.classList.remove('active');
+    });
+
     function startStage() {
         const currentStageMaxMoves = baseMoves + (currentStage - 1);
         remainingMoves = currentStageMaxMoves;
@@ -286,7 +368,9 @@ document.addEventListener('DOMContentLoaded', () => {
         const raw = localStorage.getItem('fruitsFarmSaveV1');
         if (raw) {
             const s = JSON.parse(raw);
-            if (s.board && s.orders && s.moves > 0) {
+            const orderFruitsOk = s.orders && Object.keys(s.orders).every(icon =>
+                FRUITS.slice(0, unlockedFruits).some(f => f.icon === icon));
+            if (s.board && s.orders && s.moves > 0 && orderFruitsOk) {
                 currentStage = s.stage; currentScore = s.score; remainingMoves = s.moves;
                 targetOrders = s.orders; harvested = s.harvested || {};
                 shufflePoints = s.shufflePoints || 0;
