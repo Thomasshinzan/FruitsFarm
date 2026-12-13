@@ -90,6 +90,17 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    function saveGame() {
+        try {
+            localStorage.setItem('fruitsFarmSaveV1', JSON.stringify({
+                stage: currentStage, score: currentScore, moves: remainingMoves,
+                orders: targetOrders, harvested: harvested,
+                shufflePoints: shufflePoints, tilesToNextShuffle: tilesToNextShuffle,
+                stageClearedTiles: stageClearedTiles, board: puzzle.board
+            }));
+        } catch (e) { /* 保存失敗は無視 */ }
+    }
+
     function updateUI() {
         stageEl.textContent = currentStage;
         movesEl.textContent = remainingMoves;
@@ -164,6 +175,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (remainingMoves <= 0) {
             isGameOver = true;
+            localStorage.removeItem('fruitsFarmSaveV1');
             updateHighScore();
             updateUI();
             puzzle.setDisabled(true);
@@ -224,7 +236,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         updateHighScore();
         updateUI();
-        checkGameStatus();
+        if (!checkGameStatus()) saveGame();
     };
 
     const puzzle = new MatchPuzzle(
@@ -241,6 +253,7 @@ document.addEventListener('DOMContentLoaded', () => {
             shufflePoints--;       // ポイントを1消費
             updateUI();            // 画面の数字を更新
             puzzle.shuffleBoard(); // パズルクラスのシャッフルメソッドを実行
+            saveGame();
         }
     });
 
@@ -264,7 +277,28 @@ document.addEventListener('DOMContentLoaded', () => {
         puzzle.setDisabled(false);
         puzzle.init();
         updateUI();
+        saveGame();
     }
 
-    startStage();
+    // オートセーブがあれば続きから再開
+    let restored = false;
+    try {
+        const raw = localStorage.getItem('fruitsFarmSaveV1');
+        if (raw) {
+            const s = JSON.parse(raw);
+            if (s.board && s.orders && s.moves > 0) {
+                currentStage = s.stage; currentScore = s.score; remainingMoves = s.moves;
+                targetOrders = s.orders; harvested = s.harvested || {};
+                shufflePoints = s.shufflePoints || 0;
+                tilesToNextShuffle = s.tilesToNextShuffle || 0;
+                stageClearedTiles = s.stageClearedTiles || 0;
+                puzzle.board = s.board;
+                puzzle.setDisabled(false);
+                puzzle.render();
+                updateUI();
+                restored = true;
+            }
+        }
+    } catch (e) { /* 壊れたセーブは無視 */ }
+    if (!restored) startStage();
 });

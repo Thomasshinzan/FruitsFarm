@@ -14,6 +14,9 @@ class MatchPuzzle {
         this.isDragging = false;
         this.selectedPath = [];
         this.enabled = true;
+        this.animating = false;
+        this.matchedSet = new Set();
+        this.fallDist = {};
 
         this._initEvents();
     }
@@ -50,6 +53,14 @@ class MatchPuzzle {
                 if (this.selectedPath.some(p => p.r === r && p.c === c)) {
                     tileDiv.classList.add('selected');
                 }
+                if (this.matchedSet.has(r + ',' + c)) {
+                    tileDiv.classList.add('matched');
+                }
+                const dist = this.fallDist[r + ',' + c];
+                if (dist) {
+                    tileDiv.style.transform = `translateY(calc(${-dist * 100}% - ${dist * 6}px))`;
+                    tileDiv.dataset.fall = '1';
+                }
 
                 this.containerEl.appendChild(tileDiv);
             }
@@ -58,7 +69,7 @@ class MatchPuzzle {
 
     _initEvents() {
         this.containerEl.addEventListener('pointerdown', e => {
-            if (!this.enabled) return;
+            if (!this.enabled || this.animating) return;
             const tile = e.target.closest('.tile');
             if (!tile) return;
             this.isDragging = true;
@@ -67,7 +78,7 @@ class MatchPuzzle {
         });
 
         this.containerEl.addEventListener('pointermove', e => {
-            if (!this.isDragging || !this.enabled) return;
+            if (!this.isDragging || !this.enabled || this.animating) return;
             const target = document.elementFromPoint(e.clientX, e.clientY);
             const tile = target ? target.closest('.tile') : null;
             if (!tile) return;
@@ -105,33 +116,56 @@ class MatchPuzzle {
         if (this.selectedPath.length >= 3) {
             const type = this.board[this.selectedPath[0].r][this.selectedPath[0].c];
             const count = this.selectedPath.length;
-            
-            if (this.onMatchCallback) {
-                this.onMatchCallback(type, count);
-            }
-
-            this.selectedPath.forEach(p => {
-                this.board[p.r][p.c] = null;
-            });
-
-            this.fallAndRefill();
+            const path = [...this.selectedPath];
+            this.selectedPath = [];
+            this.animating = true;
+            this.matchedSet = new Set(path.map(p => p.r + ',' + p.c));
+            this.render();
+            setTimeout(() => {
+                this.matchedSet = new Set();
+                if (this.onMatchCallback) {
+                    this.onMatchCallback(type, count);
+                }
+                path.forEach(p => {
+                    this.board[p.r][p.c] = null;
+                });
+                this.fallAndRefill();
+                this.render();
+                requestAnimationFrame(() => {
+                    this.containerEl.querySelectorAll('[data-fall]').forEach(el => {
+                        el.style.transition = 'transform 0.25s ease-in';
+                        el.style.transform = '';
+                    });
+                });
+                setTimeout(() => {
+                    this.fallDist = {};
+                    this.animating = false;
+                    this.render();
+                }, 270);
+            }, 220);
+        } else {
+            this.selectedPath = [];
+            this.render();
         }
-        this.selectedPath = [];
-        this.render();
     }
 
     fallAndRefill() {
+        this.fallDist = {};
         for (let c = 0; c < this.cols; c++) {
             let emptyRow = this.rows - 1;
             for (let r = this.rows - 1; r >= 0; r--) {
                 if (this.board[r][c] !== null) {
-                    this.board[emptyRow][c] = this.board[r][c];
-                    if (emptyRow !== r) this.board[r][c] = null;
+                    if (emptyRow !== r) {
+                        this.board[emptyRow][c] = this.board[r][c];
+                        this.board[r][c] = null;
+                        this.fallDist[emptyRow + ',' + c] = emptyRow - r;
+                    }
                     emptyRow--;
                 }
             }
             for (let r = emptyRow; r >= 0; r--) {
                 this.board[r][c] = this.tileGenerator();
+                this.fallDist[r + ',' + c] = emptyRow + 1;
             }
         }
     }
